@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Lugi Print · Integração Mercado Livre</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#20372f;font:17px/1.6 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}main{max-width:680px;background:white;border:1px solid #dedfd7;border-radius:20px;padding:clamp(28px,6vw,56px)}.brand{font-weight:750;letter-spacing:.14em;font-size:13px;color:#597263}h1{font-size:clamp(28px,5vw,40px);line-height:1.15;letter-spacing:-.035em;margin:22px 0}p{color:#53645b}.badge{display:inline-block;background:#edf3ed;border-radius:20px;padding:4px 12px;font-size:13px}button{border:0;border-radius:10px;padding:14px 20px;background:#244f3d;color:white;font:600 16px system-ui;cursor:pointer}button:focus-visible{outline:3px solid #bd9b46;outline-offset:4px}footer{border-top:1px solid #eee;margin-top:28px;padding-top:18px;font-size:13px;color:#657267}[hidden]{display:none!important}
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand">LUGI PRINT</div>
+  <h1 id="title">Integração com o Mercado Livre</h1>
+  <div id="badge" class="badge">Uso exclusivo da própria loja</div>
+  <section id="intro">
+    <p>Projeto de integração interna para organizar e cadastrar os produtos de impressão 3D da Lugi Print no Mercado Livre, com apoio de inteligência artificial.</p>
+    <p>A integração será usada para preparar descrições, fotos, SKUs e opções de diâmetro, validar categorias e atributos e trabalhar com famílias de produtos no modelo User Products. Os anúncios serão revisados antes da publicação.</p>
+    <p>Esta página apresenta o projeto e recebe o retorno da autorização oficial. A conexão com a API será disponibilizada após a aprovação da aplicação pelo Mercado Livre.</p>
+  </section>
+  <p id="message" role="status" hidden></p>
+  <button id="action" type="button" hidden></button>
+  <footer>Integração interna em desenvolvimento. Não oferecemos conexão de contas de terceiros. Esta página não solicita senhas e não armazena credenciais ou tokens da API. A autorização é feita no Mercado Livre.</footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  // Remove the authorization response from the displayed address immediately.
+  history.replaceState(null, '', location.pathname);
+  const key = 'lugi-print-oauth-session-v1';
+  const title = document.getElementById('title');
+  const badge = document.getElementById('badge');
+  const message = document.getElementById('message');
+  const action = document.getElementById('action');
+  const redirect = location.origin + location.pathname;
+  const show = (heading, text) => {
+    document.getElementById('intro').hidden = true;
+    title.textContent = heading;
+    badge.hidden = true;
+    message.hidden = false;
+    message.textContent = text;
+  };
+  try {
+    // The local assistant supplies only public OAuth parameters. No secret is accepted.
+    if (fragment.has('setup')) {
+      const setup = JSON.parse(atob(fragment.get('setup')));
+      if (!/^\d{5,30}$/.test(setup.client_id) ||
+          !/^[A-Za-z0-9_-]{43,128}$/.test(setup.state) ||
+          !/^[A-Za-z0-9_-]{43}$/.test(setup.code_challenge) ||
+          setup.redirect_uri !== redirect) throw new Error('invalid_setup');
+      const pending = {state:setup.state, client_id:setup.client_id,
+        redirect_uri:redirect, created_at:Date.now()};
+      sessionStorage.setItem(key, JSON.stringify(pending));
+      const authorization = new URL('https://auth.mercadolivre.com.br/authorization');
+      authorization.search = new URLSearchParams({response_type:'code',
+        client_id:setup.client_id, redirect_uri:redirect, state:setup.state,
+        code_challenge:setup.code_challenge, code_challenge_method:'S256'}).toString();
+      show('Conectar sua conta', 'Continue para revisar e autorizar a integração na página oficial do Mercado Livre.');
+      action.textContent = 'Continuar no Mercado Livre';
+      action.hidden = false;
+      action.addEventListener('click', () => location.assign(authorization.href));
+      return;
+    }
+    if (query.has('code') || query.has('error')) {
+      const pending = JSON.parse(sessionStorage.getItem(key) || 'null');
+      sessionStorage.removeItem(key);
+      const age = pending ? Date.now() - pending.created_at : Infinity;
+      if (!pending || age < 0 || age > 10*60*1000 ||
+          query.get('state') !== pending.state || pending.redirect_uri !== redirect)
+        throw new Error('invalid_session');
+      if (query.has('error')) {
+        show('Conexão não autorizada', 'A autorização não foi concluída. Volte ao assistente para iniciar uma nova tentativa.');
+        return;
+      }
+      const code = query.get('code');
+      if (!code || code.length > 4096) throw new Error('invalid_code');
+      let response = {version:1, code, state:pending.state,
+        client_id:pending.client_id, redirect_uri:redirect, received_at:Date.now()};
+      show('Autorização recebida', 'Baixe o retorno e volte ao assistente no seu computador para concluir a conexão. O arquivo é temporário e não deve ser compartilhado.');
+      action.textContent = 'Baixar retorno da autorização';
+      action.hidden = false;
+      action.addEventListener('click', () => {
+        if (!response) return;
+        const address = URL.createObjectURL(new Blob([JSON.stringify(response)], {type:'application/json'}));
+        const link = document.createElement('a');
+        link.href = address;
+        link.download = 'lugi-print-autorizacao.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(address), 1000);
+        response = null;
+        action.hidden = true;
+        message.textContent = 'Retorno preparado. Volte ao assistente para concluir a conexão.';
+      });
+    }
+  } catch (_) {
+    sessionStorage.removeItem(key);
+    action.hidden = true;
+    show('Inicie a conexão pelo assistente', 'Não foi possível validar esta tentativa. Volte ao assistente no seu computador e inicie uma nova conexão.');
+  }
+})();
+</script>
+</body>
+</html>
